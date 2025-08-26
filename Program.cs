@@ -32,6 +32,12 @@ builder.Services.AddDbContext<ApplicationDbContext>(options => options.UseSqlSer
 // Register JWT Service
 // builder.Services.AddScoped<IJwtService, JwtService>();
 
+// Register Inventory Service
+builder.Services.AddScoped<IInventoryService, InventoryService>();
+
+builder.Services.AddEndpointsApiExplorer();
+builder.Services.AddSwaggerGen();
+
 // CORS
 builder.Services.AddCors(options =>
 {
@@ -52,6 +58,13 @@ builder.Services.AddControllers()
     });
 
 var app = builder.Build();
+
+app.UseSwagger();
+app.UseSwaggerUI(c =>
+{
+  c.SwaggerEndpoint("/swagger/v1/swagger.json", "My API V1");
+  c.RoutePrefix = string.Empty;
+});
 
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())

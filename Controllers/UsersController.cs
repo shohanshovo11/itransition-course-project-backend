@@ -11,37 +11,31 @@ namespace backend.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
-    public class UsersController : ControllerBase
+    public class UsersController(ApplicationDbContext context) : ControllerBase
     {
-        private readonly ApplicationDbContext _context;
-        private readonly IJwtService _jwtService;
-
-        public UsersController(ApplicationDbContext context, IJwtService jwtService)
-        {
-            _context = context;
-            _jwtService = jwtService;
-        }
+        private readonly ApplicationDbContext _context = context;
 
         // POST: api/users/register
         [HttpPost("register")]
         public async Task<IActionResult> Register([FromBody] User model)
         {
+            Console.Write("Hello");
             if (await _context.Users.AnyAsync(u => u.Email == model.Email))
                 return BadRequest("Email is already registered.");
 
             model.PasswordHash = HashPassword(model.PasswordHash);
             model.LastLoginAt = DateTime.UtcNow;
             model.CreatedAt = DateTime.UtcNow;
-
             _context.Users.Add(model);
             await _context.SaveChangesAsync();
 
-            var token = _jwtService.GenerateToken(model);
+            // var token = _jwtService.GenerateToken(model);
 
-            return Ok(new LoginResponse
-            {
-                Token = token,
-            });
+            return Ok("User registered successfully.");
+            // return Ok(new LoginResponse
+            // {
+            //     Token = token,
+            // });
         }
 
         // POST: api/users/login
@@ -58,7 +52,7 @@ namespace backend.Controllers
                 return Unauthorized("User is blocked or deleted.");
 
             // Generate JWT token
-            var token = _jwtService.GenerateToken(user);
+            // var token = _jwtService.GenerateToken(user);
 
             // Update last login time
             user.LastLoginAt = DateTime.UtcNow;
@@ -66,7 +60,7 @@ namespace backend.Controllers
 
             return Ok(new LoginResponse
             {
-                Token = token,
+                // Token = token,
                 User = user
             });
         }
