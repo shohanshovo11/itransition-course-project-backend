@@ -11,9 +11,10 @@ namespace backend.Controllers
 {
     [Route("api/[controller]")]
     [ApiController]
-    public class UsersController(ApplicationDbContext context) : ControllerBase
+    public class UsersController(ApplicationDbContext context, IJwtService jwtService) : ControllerBase
     {
         private readonly ApplicationDbContext _context = context;
+        private readonly IJwtService _jwtService = jwtService;
 
         // POST: api/users/register
         [HttpPost("register")]
@@ -29,13 +30,13 @@ namespace backend.Controllers
             _context.Users.Add(model);
             await _context.SaveChangesAsync();
 
-            // var token = _jwtService.GenerateToken(model);
+            var token = _jwtService.GenerateToken(model);
 
-            return Ok("User registered successfully.");
-            // return Ok(new LoginResponse
-            // {
-            //     Token = token,
-            // });
+            return Ok(new LoginResponse
+            {
+                Token = token,
+                User = model
+            });
         }
 
         // POST: api/users/login
@@ -52,7 +53,7 @@ namespace backend.Controllers
                 return Unauthorized("User is blocked or deleted.");
 
             // Generate JWT token
-            // var token = _jwtService.GenerateToken(user);
+            var token = _jwtService.GenerateToken(user);
 
             // Update last login time
             user.LastLoginAt = DateTime.UtcNow;
@@ -60,7 +61,7 @@ namespace backend.Controllers
 
             return Ok(new LoginResponse
             {
-                // Token = token,
+                Token = token,
                 User = user
             });
         }
