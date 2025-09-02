@@ -3,6 +3,7 @@ using backend.Models;
 using backend.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Authorization;
 
 namespace backend.Controllers
 {
@@ -71,6 +72,57 @@ namespace backend.Controllers
       return await _context.Inventories
           .Where(i => i.CreatedBy == userId)
           // .Include(i => i.CreatedByUser)
+          .Include(i => i.Tags)
+          .Include(i => i.CustomFields)
+          .Include(i => i.Items)
+          .ToListAsync();
+    }
+
+    // GET: api/inventory/owned
+    [Authorize]
+    [HttpGet("owned")]
+    public async Task<ActionResult<IEnumerable<Inventory>>> GetOwnedInventories([FromQuery] string? search = null)
+    {
+      // Get user ID from JWT token
+      var userIdClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+      if (string.IsNullOrEmpty(userIdClaim) || !Guid.TryParse(userIdClaim, out var userId))
+      {
+        return Unauthorized("User not authenticated");
+      }
+
+      var baseQuery = _context.Inventories
+          .Where(i => i.CreatedBy == userId);
+
+      if (!string.IsNullOrEmpty(search))
+      {
+        baseQuery = baseQuery.Where(i => i.Title.Contains(search) ||
+                           (i.Description != null && i.Description.Contains(search)));
+      }
+
+      return await baseQuery
+          .Include(i => i.Tags)
+          .Include(i => i.CustomFields)
+          .Include(i => i.Items)
+          .OrderByDescending(i => i.CreatedAt)
+          .ToListAsync();
+    }
+
+    // GET: api/inventory/access
+    [Authorize]
+    [HttpGet("access")]
+    public async Task<ActionResult<IEnumerable<Inventory>>> GetAccessibleInventories([FromQuery] string? search = null)
+    {
+      // For now, return empty list as we haven't implemented user access control yet
+      // In the future, this would return inventories where the user has write access
+      var baseQuery = _context.Inventories.Where(i => false); // Return empty for now
+
+      if (!string.IsNullOrEmpty(search))
+      {
+        baseQuery = baseQuery.Where(i => i.Title.Contains(search) ||
+                           (i.Description != null && i.Description.Contains(search)));
+      }
+
+      return await baseQuery
           .Include(i => i.Tags)
           .Include(i => i.CustomFields)
           .Include(i => i.Items)
@@ -218,6 +270,118 @@ namespace backend.Controllers
       await _context.SaveChangesAsync();
 
       return Ok();
+    }
+
+    // DELETE: api/inventory/bulk
+    [Authorize]
+    [HttpDelete("bulk")]
+    public async Task<ActionResult> BulkDeleteInventories([FromBody] List<int> inventoryIds)
+    {
+      // Get user ID from JWT token
+      var userIdClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+      if (string.IsNullOrEmpty(userIdClaim) || !Guid.TryParse(userIdClaim, out var userId))
+      {
+        return Unauthorized("User not authenticated");
+      }
+
+      // Find inventories that belong to the user
+      var inventories = await _context.Inventories
+          .Where(i => inventoryIds.Contains(i.Id) && i.CreatedBy == userId)
+          .ToListAsync();
+
+      if (!inventories.Any())
+      {
+        return NotFound("No inventories found or you don't have permission to delete them");
+      }
+
+      _context.Inventories.RemoveRange(inventories);
+      await _context.SaveChangesAsync();
+
+      return Ok(new { deletedCount = inventories.Count, message = $"Successfully deleted {inventories.Count} inventories" });
+    }
+
+    // PUT: api/inventory/bulk/visibility
+    [Authorize]
+    [HttpPut("bulk/visibility")]
+    public async Task<ActionResult> BulkUpdateVisibility([FromBody] BulkVisibilityUpdateRequest request)
+    {
+      // Get user ID from JWT token
+      var userIdClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+      if (string.IsNullOrEmpty(userIdClaim) || !Guid.TryParse(userIdClaim, out var userId))
+      {
+        return Unauthorized("User not authenticated");
+      }
+
+      // Find inventories that belong to the user
+      var inventories = await _context.Inventories
+          .Where(i => request.InventoryIds.Contains(i.Id) && i.CreatedBy == userId)
+          .ToListAsync();
+
+      if (!inventories.Any())
+      {
+        return NotFound("No inventories found or you don't have permission to update them");
+      }
+
+      // Update visibility
+      foreach (var inventory in inventories)
+      {
+        inventory.IsPublic = request.IsPublic;
+      }
+
+      await _context.SaveChangesAsync();
+
+      return Ok(new { updatedCount = inventories.Count, message = $"Successfully updated {inventories.Count} inventories" });
+    }
+
+    // PUT: api/inventory/bulk/category
+    [Authorize]
+    [HttpPut("bulk/category")]
+    public async Task<ActionResult> BulkUpdateCategory([FromBody] BulkCategoryUpdateRequest request)
+    {
+      // Get user ID from JWT token
+      var userIdClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+      if (string.IsNullOrEmpty(userIdClaim) || !Guid.TryParse(userIdClaim, out var userId))
+      {
+        return Unauthorized("User not authenticated");
+      }
+
+      // Validate category
+      if (!Enum.IsDefined(typeof(Category), request.Category))
+      {
+        return BadRequest("Invalid category");
+      }
+
+      // Find inventories that belong to the user
+      var inventories = await _context.Inventories
+          .Where(i => request.InventoryIds.Contains(i.Id) && i.CreatedBy == userId)
+          .ToListAsync();
+
+      if (!inventories.Any())
+      {
+        return NotFound("No inventories found or you don't have permission to update them");
+      }
+
+      // Update category
+      foreach (var inventory in inventories)
+      {
+        inventory.Category = request.Category;
+      }
+
+      await _context.SaveChangesAsync();
+
+      return Ok(new { updatedCount = inventories.Count, message = $"Successfully updated {inventories.Count} inventories" });
+    }
+
+    public class BulkVisibilityUpdateRequest
+    {
+      public List<int> InventoryIds { get; set; } = new();
+      public bool IsPublic { get; set; }
+    }
+
+    public class BulkCategoryUpdateRequest
+    {
+      public List<int> InventoryIds { get; set; } = new();
+      public Category Category { get; set; }
     }
 
     private bool InventoryExists(int id)
