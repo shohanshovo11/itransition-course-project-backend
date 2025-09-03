@@ -31,7 +31,7 @@ namespace backend.Models
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     // Navigation properties
-    // public User CreatedByUser { get; set; } = null!;
+    public User CreatedByUser { get; set; } = null!;
     public ICollection<Tag> Tags { get; set; } = new List<Tag>();
     public ICollection<CustomField> CustomFields { get; set; } = new List<CustomField>();
     public ICollection<Item> Items { get; set; } = new List<Item>();

@@ -1,5 +1,6 @@
 using backend.Data;
 using backend.Models;
+using backend.DTOs;
 using backend.Services;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -26,7 +27,7 @@ namespace backend.Controllers
     {
       Console.WriteLine("Fetching all inventories");
       return await _context.Inventories
-          // .Include(i => i.CreatedByUser)
+          .Include(i => i.CreatedByUser)
           .Include(i => i.Tags)
           .Include(i => i.CustomFields)
           .Include(i => i.Items)
@@ -39,7 +40,7 @@ namespace backend.Controllers
     {
       return await _context.Inventories
           .Where(i => i.IsPublic)
-          // .Include(i => i.CreatedByUser)
+          .Include(i => i.CreatedByUser)
           .Include(i => i.Tags)
           .Include(i => i.CustomFields)
           .Include(i => i.Items)
@@ -51,7 +52,7 @@ namespace backend.Controllers
     public async Task<ActionResult<Inventory>> GetInventory(int id)
     {
       var inventory = await _context.Inventories
-          // .Include(i => i.CreatedByUser)
+          .Include(i => i.CreatedByUser)
           .Include(i => i.Tags)
           .Include(i => i.CustomFields)
           .Include(i => i.Items)
@@ -71,7 +72,7 @@ namespace backend.Controllers
     {
       return await _context.Inventories
           .Where(i => i.CreatedBy == userId)
-          // .Include(i => i.CreatedByUser)
+          .Include(i => i.CreatedByUser)
           .Include(i => i.Tags)
           .Include(i => i.CustomFields)
           .Include(i => i.Items)
@@ -100,6 +101,7 @@ namespace backend.Controllers
       }
 
       return await baseQuery
+          .Include(i => i.CreatedByUser)
           .Include(i => i.Tags)
           .Include(i => i.CustomFields)
           .Include(i => i.Items)
@@ -123,6 +125,7 @@ namespace backend.Controllers
       }
 
       return await baseQuery
+          .Include(i => i.CreatedByUser)
           .Include(i => i.Tags)
           .Include(i => i.CustomFields)
           .Include(i => i.Items)
@@ -130,9 +133,29 @@ namespace backend.Controllers
     }
 
     // POST: api/inventory
+    [Authorize]
     [HttpPost]
-    public async Task<ActionResult<Inventory>> CreateInventory(Inventory inventory)
+    public async Task<ActionResult<Inventory>> CreateInventory(CreateInventoryDto inventoryDto)
     {
+      // Get user ID from JWT token
+      var userIdClaim = User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value;
+      if (string.IsNullOrEmpty(userIdClaim) || !Guid.TryParse(userIdClaim, out var userId))
+      {
+        return Unauthorized("User not authenticated");
+      }
+
+      // Create a new inventory object from the DTO
+      var newInventory = new Inventory
+      {
+        Title = inventoryDto.Title,
+        Description = inventoryDto.Description,
+        Category = inventoryDto.Category,
+        Image = inventoryDto.Image,
+        IsPublic = inventoryDto.IsPublic,
+        CreatedBy = userId,
+        CreatedAt = DateTime.UtcNow
+      };
+
       // Generate unique CustomId
       string customId;
       do
@@ -141,33 +164,12 @@ namespace backend.Controllers
       }
       while (await _context.Inventories.AnyAsync(i => i.CustomId == customId));
 
-      inventory.CustomId = customId;
-      inventory.CreatedAt = DateTime.UtcNow;
+      newInventory.CustomId = customId;
 
-      // Handle custom fields
-      if (inventory.CustomFields != null)
-      {
-        foreach (var field in inventory.CustomFields)
-        {
-          field.InventoryId = 0; // Reset any provided InventoryId
-          field.Inventory = null; // Reset navigation property
-        }
-      }
-
-      _context.Inventories.Add(inventory);
+      _context.Inventories.Add(newInventory);
       await _context.SaveChangesAsync();
 
-      // Now that we have the inventory ID, set it for each custom field
-      if (inventory.CustomFields != null)
-      {
-        foreach (var field in inventory.CustomFields)
-        {
-          field.InventoryId = inventory.Id;
-        }
-        await _context.SaveChangesAsync();
-      }
-
-      return CreatedAtAction(nameof(GetInventory), new { id = inventory.Id }, inventory);
+      return CreatedAtAction(nameof(GetInventory), new { id = newInventory.Id }, newInventory);
     }
 
     // PUT: api/inventory/{id}
@@ -215,16 +217,79 @@ namespace backend.Controllers
     [HttpDelete("{id}")]
     public async Task<IActionResult> DeleteInventory(int id)
     {
-      var inventory = await _context.Inventories.FindAsync(id);
-      if (inventory == null)
+      // Start a transaction to ensure all deletions succeed or fail together
+      using var transaction = await _context.Database.BeginTransactionAsync();
+
+      try
       {
-        return NotFound();
+        // First, find and delete all custom field values for items in this inventory
+        var itemCustomFieldValues = await _context.CustomFieldValues
+            .Where(cfv => cfv.Item.InventoryId == id)
+            .ToListAsync();
+
+        if (itemCustomFieldValues.Any())
+        {
+          _context.CustomFieldValues.RemoveRange(itemCustomFieldValues);
+        }
+
+        // Clear all item-tag relationships for items in this inventory
+        var itemTagRelationships = await _context.Database
+            .ExecuteSqlRawAsync("DELETE FROM ItemTags WHERE ItemsId IN (SELECT Id FROM Items WHERE InventoryId = {0})", id);
+
+        // Delete all items in the inventory
+        var items = await _context.Items
+            .Where(i => i.InventoryId == id)
+            .ToListAsync();
+
+        if (items.Any())
+        {
+          _context.Items.RemoveRange(items);
+        }
+
+        // Delete custom field values for custom fields belonging to this inventory
+        var customFieldValues = await _context.CustomFieldValues
+            .Where(cfv => cfv.CustomField.InventoryId == id)
+            .ToListAsync();
+
+        if (customFieldValues.Any())
+        {
+          _context.CustomFieldValues.RemoveRange(customFieldValues);
+        }
+
+        // Delete custom fields
+        var customFields = await _context.CustomFields
+            .Where(cf => cf.InventoryId == id)
+            .ToListAsync();
+
+        if (customFields.Any())
+        {
+          _context.CustomFields.RemoveRange(customFields);
+        }
+
+        // Clear inventory-tag relationships
+        await _context.Database
+            .ExecuteSqlRawAsync("DELETE FROM InventoryTags WHERE InventoriesId = {0}", id);
+
+        // Finally, delete the inventory itself
+        var inventory = await _context.Inventories.FindAsync(id);
+        if (inventory == null)
+        {
+          await transaction.RollbackAsync();
+          return NotFound();
+        }
+
+        _context.Inventories.Remove(inventory);
+
+        await _context.SaveChangesAsync();
+        await transaction.CommitAsync();
+
+        return NoContent();
       }
-
-      _context.Inventories.Remove(inventory);
-      await _context.SaveChangesAsync();
-
-      return NoContent();
+      catch (Exception ex)
+      {
+        await transaction.RollbackAsync();
+        throw new Exception($"Error deleting inventory: {ex.Message}", ex);
+      }
     }
 
     // POST: api/inventory/{id}/tags/{tagId}

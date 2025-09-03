@@ -166,6 +166,8 @@ namespace backend.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CreatedBy");
+
                     b.HasIndex("CustomId")
                         .IsUnique();
 
@@ -329,6 +331,17 @@ namespace backend.Migrations
                     b.Navigation("CustomField");
 
                     b.Navigation("Item");
+                });
+
+            modelBuilder.Entity("backend.Models.Inventory", b =>
+                {
+                    b.HasOne("backend.Models.User", "CreatedByUser")
+                        .WithMany()
+                        .HasForeignKey("CreatedBy")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired();
+
+                    b.Navigation("CreatedByUser");
                 });
 
             modelBuilder.Entity("backend.Models.Item", b =>

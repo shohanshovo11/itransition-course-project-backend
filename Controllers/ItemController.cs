@@ -155,9 +155,15 @@ namespace backend.Controllers
     [HttpPut("{id}")]
     public async Task<IActionResult> UpdateItem(int id, UpdateItemRequest request)
     {
+      Console.WriteLine($"UpdateItem called with id={id}");
+      Console.WriteLine($"Request.Item.Id={request.Item.Id}");
+      Console.WriteLine($"Request.Item.Name={request.Item.Name}");
+      Console.WriteLine($"Request.Item.CreatedBy={request.Item.CreatedBy}");
+
       if (id != request.Item.Id)
       {
-        return BadRequest();
+        Console.WriteLine($"ID mismatch: URL id={id}, Item.Id={request.Item.Id}");
+        return BadRequest($"ID mismatch: URL id={id}, Item.Id={request.Item.Id}");
       }
 
       var existingItem = await _context.Items
@@ -200,9 +206,11 @@ namespace backend.Controllers
       try
       {
         await _context.SaveChangesAsync();
+        Console.WriteLine("Item update successful");
       }
-      catch (DbUpdateConcurrencyException)
+      catch (DbUpdateConcurrencyException ex)
       {
+        Console.WriteLine($"DbUpdateConcurrencyException: {ex.Message}");
         if (!ItemExists(id))
         {
           return NotFound();
@@ -211,6 +219,11 @@ namespace backend.Controllers
         {
           throw;
         }
+      }
+      catch (Exception ex)
+      {
+        Console.WriteLine($"General exception during update: {ex.Message}");
+        throw;
       }
 
       return NoContent();
